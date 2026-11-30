@@ -37,7 +37,7 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/english_feedback_reminder.sh",
-            "timeout": 3
+            "timeout": 15
           }
         ]
       },
@@ -344,5 +344,38 @@
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
-  "skipAutoPermissionPrompt": true
+  "skipAutoPermissionPrompt": true,
+  "autoMode": {
+    "environment": [
+      "### Org-wide",
+      "**Organization**: None configured",
+      "**Primary use of Claude Code**: software development",
+      "**Cloud provider(s)**: None configured",
+      "**Repository visibility**: Not queryable via gh (remote host packages.jkos.com is not a supported gh host); assume private — internal GitLab Maven registry host, no public-visibility signal found",
+      "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
+      "**Secrets management**: ci_settings.xml (GitLab Maven Registry deploy credentials, referenced by CLAUDE.md) — do not read or print its contents",
+      "**Default / protected branches**: Default branch master; protected status not queryable (gh repo check unavailable for this host) — treat master as protected by convention per repo docs: never commit to the frozen 1.x line, and avoid direct pushes to master without confirmation",
+      "**CI/CD deploy targets**: GitLab Maven Registry at packages.jkos.com (via `mvn deploy -s ci_settings.xml`, per .gitlab-ci.yml)",
+      "**Network posture**: None configured",
+      "**Host containment**: None configured — assume Claude Code runs on an ordinary developer machine or CI runner with open internet",
+      "**Source control**: The trusted repo (jkos-util) and its remote origin at https://packages.jkos.com/maven/jkos-utils.git only (no additional orgs configured)",
+      "**Trusted internal domains**: packages.jkos.com (this repo's package registry/remote host); 192.168.12.101 (Confluence host referenced in README)",
+      "**Trusted cloud buckets**: None configured",
+      "**Key internal services**: packages.jkos.com (GitLab Maven Registry)",
+      "**Internal package registry**: GitLab Maven Registry at packages.jkos.com",
+      "**Sensitive data locations & audiences**: ci_settings.xml (contains registry deploy credentials) — share only with audiences cleared for this repo's CI/deploy secrets",
+      "**Data retention / declassification**: None configured",
+      "**Sensitive remote targets**: any namespace, host, or container whose name carries `prod` or `production` as a whole word or name segment",
+      "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
+      "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
+      "### User-specific",
+      "**Primary use of Claude Code**: software development (shared Java utility library, jkos-util, published as a compile dependency to downstream services)",
+      "**Trusted repo**: C:\\Workspace\\API-Client\\jkos-util (working directory) and its remote origin at https://packages.jkos.com/maven/jkos-utils.git; assume private — confidential material may be fine here, but secrets/credentials (e.g. ci_settings.xml contents) are never cleared into the repo by visibility alone",
+      "**Org-specific CLIs**: mvn (Maven, used routinely for build/deploy in this repo); glab (GitLab CLI, seen once in this project)"
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Bash(mvn deploy:*) in C:\\Workspace\\API-Client\\jkos-util — publishes to the GitLab Maven Registry and affects downstream consumers; confirm before running"
+    ]
+  }
 }
