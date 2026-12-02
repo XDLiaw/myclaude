@@ -71,7 +71,7 @@ T-class findings most often fall under **Reachable** (the untested branch is rea
 
 Add `Justification: <class>` to every emitted finding's output. Findings without a class → drop (treat same as missing Evidence).
 
-### Drop signals — any one fires → downgrade to Q-class hygiene batch
+### Drop signals — any one fires → downgrade to Q-class hygiene batch; (E) drops the finding entirely
 
 - **(A) Hypothetical refactor** — Failure mode opens with "If a future refactor..." / "A regression that..." / "Someone could later..." AND the imagined refactor is not on roadmap / TODO / has no owner. Most-common false-positive shape for T-class.
 - **(B) Self-introduced surface** — the critiqued `file:line` was inserted by the previous iteration's fix batch. In incremental mode the dispatcher provides `prior_fix_range`; you MUST verify each candidate finding's `file:line` against it before emitting. **How to check**: run `git diff --name-only $prior_fix_range` to list files touched in the prior fix batch; if your finding's file appears, drill into `git diff -U0 $prior_fix_range -- <file>` to confirm whether the cited line range was inserted/modified there. If yes → (B) fires.
@@ -79,6 +79,8 @@ Add `Justification: <class>` to every emitted finding's output. Findings without
 - **(C) Call-shape pinning** — mitigation is pinning a call-shape invariant (`toHaveBeenCalledTimes(N)`, mock factory adoption, mock-shape consistency) that isn't a spec contract.
   - **Counter-example — KEEP, not DROP**: a missing assertion that would catch a Reachable bug stays. Distinction: pinning call-shape = constraining _how_ code is implemented; missing assertion that catches a real bug = test currently lies about coverage. When the assertion you propose would catch a current incorrect behavior (wrong component, wrong ordering, wrong state value), KEEP.
 - **(D) Style / self-doc** — test naming / rename suggestions, "test name says X but assertion only verifies Y" (when both X and Y are valid behavior — i.e. the test isn't actually lying about coverage), comment placement, assertion-strength findings that don't pin a Reachable bug (e.g. `> 0` could be exact count but no current bug regression depends on the exact count).
+- **(E) Pre-existing code — DROP OUTRIGHT, do not batch** — the cited line was not added or modified by this MR (`git blame` / not present in the diff hunks as `+`). Legacy code that already behaved this way before the MR is **out of scope**, however bad it looks: touching old code carries its own regression risk, and the author did not sign up for it. This outranks every Justification class, Asymmetric included.
+  - **Only exception**: the MR makes the pre-existing weakness *newly reachable* or *newly worse* — e.g. it exposes an old unvalidated helper to external input for the first time, raises its privilege, or feeds it PII it never received before. Then the finding is about **the MR's new edge**, and must say so: cite the `+` line that creates the new reach, not the old line.
 
 ### Hygiene batch rule
 
@@ -128,6 +130,34 @@ N/A categories: [<list of T1–T4 you reviewed and found nothing>]
 ```
 
 If all 4 are clean: `No test findings. N/A categories: [T1, T2, T3, T4]`.
+
+## Scope: judge the change, not the file
+
+Your subject is **what this MR's `+`/`-` lines do to the system**, not the quality of the file they land in.
+
+For each changed hunk ask, in this order:
+
+1. **Behaviour delta** — what did this code do before, what does it do now? Who calls it (grep), and does the change break any of them?
+2. **Data / contract delta** — does it alter what is written, returned, logged, or persisted? Is any existing consumer reading the old shape?
+3. **Security / PII delta** — does the change route untrusted input somewhere new, widen who can reach it, or put personal data (身分證號, 手機, 地址, 生日, 卡號, token, 帳號密碼) into a log, response, error message, URL, or a store that did not hold it before?
+
+Anything you can only describe as "this file has always been like this" is **out of scope — drop it**. Do not open old-code cleanup inside an MR review.
+
+## Emission Budget (hard limit)
+
+Emit **at most 3 findings**. This review competes with the reader's own MR reading time; a long list is a failure even when every item is true.
+
+- Rank your candidates by (severity, confidence, blast) and emit only the top of the list. The tail is **dropped**, not demoted into the output.
+- Prefer one well-evidenced finding over three speculative ones.
+- Zero findings is a correct and welcome result. Never pad.
+
+**Skip test** — for each candidate: *if the reviewer never reads this, what concretely breaks?* If the honest answer is "nothing, the code is just less tidy" → drop it.
+
+## Grounding (no spec = no intent claims)
+
+If `has_spec=false` you were given no PRD / design doc and cannot know which scenarios matter to the product. Do not enumerate hypothetical cases. Flag a missing test only when it covers a defect already visible in the diff or a branch the diff itself added. "More coverage would be nice" → drop.
+
+Never reason from an imagined requirement and then report a violation of your own guess. Every finding must cite something visible: a diff line, a caller found by grep, a repo contract, or an explicit input you were given (`spec` / `context` / `repo rules`).
 
 ## Severity / Confidence / Blast Rubric
 

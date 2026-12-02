@@ -460,9 +460,13 @@ Report layering (mirrors the global report rules — first screen ≤ ~400 words
 1. **Layer 1 (always visible)**
    - One-line verdict + status heading
    - Counts: `P0 / P1 / P2 / Q`
-   - `要行動` findings only — one row per finding: `id | severity | file:line | one-line title`. Table columns ≤ 5, each cell ≤ 1 line.
+   - Basis line: `依據：diff + repo（未提供 PRD / design doc）` / `… + <spec>` (see [Grounding](#grounding-no-spec-no-intent-claims))
+   - `要行動` findings only, **≤ 5 rows** — one row per finding: `id | severity | file:line | one-line title`. Table columns ≤ 5, each cell ≤ 1 line.
    - Subagent failures, if any
-2. **Layer 2 (`<details>`, collapsed)** — per-finding detail sections (`F<n>` anchors): evidence, failure mode, mitigation, blast/confidence/justification, raw diff lines; spec gap questions; `Checked & clean`; `僅供參考` (P2/Q) findings.
+2. **Layer 2 (`<details>`, collapsed)** — per-finding detail sections (`F<n>` anchors) for itemised findings only: evidence, failure mode, mitigation, blast/confidence/justification, raw diff lines; spec gap questions; `僅供參考` (P2/Q) findings.
+3. **Layer 3 (`<details>`, collapsed, one line per entry)** — `其他低訊號 (N)`: everything that failed the skip test, plus the `Checked & clean` count. No detail blocks, no evidence quotes.
+
+Respect the [Output budget](#output-budget-the-review-must-cost-less-than-it-saves). If a reader needs more than one screen to learn what to act on, the report is wrong.
 
 Each finding is tagged `要行動` or `僅供參考`. Only `要行動` appears in Layer 1.
 
@@ -682,11 +686,12 @@ For EACH finding, in order — any "no" demotes one tier (P0→P1→P2→Q):
 
 1. **Can you name a concrete caller / input / sequence that exists in this repo today and produces the failure?** Hypothetical "if someone later calls this with X" is not concrete.
 2. **Is the harm real harm** — data loss, money, security breach, user-visible breakage — rather than "not ideal", "could be cleaner", "missing defence in depth"?
-3. **Is the failure in the diff**, not pre-existing code the diff merely sits next to? Pre-existing issues max out at 💡 P2 and must be labelled `pre-existing`.
+3. **Is the failure in the diff**? Pre-existing code is **out of scope — drop it entirely**, not demote. See [Scope](#scope-only-what-this-mr-changes).
 4. **Would the author agree it is wrong**, as opposed to disagreeing about taste or preferred style? If it is taste → 💡 P2 at most.
 
 Hard caps, no exceptions:
 
+- Anything whose cited line is not a `+`/`-` line of this MR → dropped (scope), before severity is even considered.
 - "Add validation / null check / defensive guard" where **no current caller violates the invariant** → 💡 P2.
 - Missing test, naming, structure, duplication, logging, comment, convention → 💡 P2 at most (SDET T-class included), unless the gap hides an already-emitted P0/P1 defect.
 - Theoretical race / timing window with no observed-or-reachable trigger → ❓ Q.
@@ -699,6 +704,45 @@ Quantity caps (a signal the pass was not applied; if exceeded, re-run the four q
 - P0 + P1 together > 6 ⇒ re-check; keep the strongest, demote the rest.
 
 Every demotion this pass makes is recorded in `Severity adjustments` with its reason. Deflation is visible, never silent.
+
+### Scope: only what this MR changes
+
+The review's subject is the **delta**, not the codebase. Three questions, in order, per changed hunk:
+
+1. **Behaviour delta** — what did it do before vs. now; which existing callers (grep) does that break?
+2. **Data / contract delta** — what is now written / returned / logged / persisted differently; who still reads the old shape?
+3. **Security / 個資 delta** — does the change route untrusted input somewhere new, widen who can reach it, or put PII (身分證號 / 手機 / 地址 / 生日 / 卡號 / token / 帳密) into a log, response, error message, URL, or store that did not hold it before?
+
+**Pre-existing problems are dropped, not reported.** If the code behaved this way before the MR, it is not this MR's business — old code that works is left alone, and the author did not ask for a legacy audit. The dispatcher drops such findings even when a subagent emits them, and does not list them anywhere in the report (not even in `其他低訊號`).
+
+Single exception: the MR makes an old weakness **newly reachable or newly worse** (old unvalidated helper now fed external input, privilege widened, PII newly routed into it). Then the finding is about the MR's new edge and must cite the `+` line that creates it.
+
+### Output budget (the review must cost less than it saves)
+
+This skill exists to **cut** the reader's MR-review time. A report that is longer than the diff has failed, no matter how correct each line is. Budgets are hard limits, not targets:
+
+| Slot                                  | Limit                                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| Per subagent, findings emitted        | **≤ 5** (keep the strongest; the rest are dropped, not demoted)         |
+| Report Layer 1 (`要行動`)             | **≤ 5 rows**, one line each                                             |
+| Whole report, itemised findings       | **≤ 10** (P0 + P1 + P2 + Q combined)                                    |
+| Overflow                              | one collapsed `其他低訊號 (N)` list, one line per item, no detail blocks |
+| `Checked & clean`                     | a single count line, not a list                                         |
+| Console output                        | file path + 3 lines. Never the findings                                 |
+
+Selection when over budget: sort by (severity, confidence, blast), keep the top of the list, drop the tail into `其他低訊號`. Never pad to reach a budget — zero findings is a valid, good report.
+
+**The skip test** — before any finding earns an itemised slot, answer: *if the reviewer never read this item, what breaks?* "Nothing concrete / the code is just less tidy" ⇒ it belongs in `其他低訊號`, not in the body.
+
+### Grounding: no spec, no intent claims
+
+Most noise in past reviews came from subagents asserting what the code *should* do without ever having seen a PRD or design doc.
+
+- When `has_spec=false`: spec-auditor is NOT dispatched (already true), **and** the other three may not emit findings whose argument depends on intended business behaviour — "this should probably also handle X", "the status ought to be Y", "missing validation for business rule Z". Those are ❓ Q at most, and only when the diff itself is self-contradictory. Otherwise drop.
+- Every finding must stand on something **visible in the diff / repo**: a code path, a caller found by grep, a contract in the repo, an explicit input (`spec` / `context` / `repo rules`). Reasoning that starts from an imagined requirement is not evidence.
+- The report states its basis in one line at the top, so the reader can calibrate:
+  `依據：diff + repo（未提供 PRD / design doc）` or `依據：diff + repo + <spec 名稱>`.
+- When `has_spec=false` and a finding really needs product intent to settle, name it as a question to the author in `其他低訊號` — do not guess the rule and then report a violation of your own guess.
 
 ### Summary line (top of sticky)
 
@@ -1125,6 +1169,10 @@ Cross-prompt sync is maintained via `<!-- keep-in-sync: ... -->` HTML comments a
 
 - **Local report by default** — no sticky, no inline comment, no commit status unless `publish: true` was explicitly passed. Never "helpfully" post to the MR
 - **Nothing is blocked** — report mode has no pipeline effect; `P0` means "look at this first", not "merge is blocked"
+- **Only the delta is in scope** — pre-existing issues are dropped silently; 老舊程式碼能動就先不要碰. Report them only when the MR makes them newly reachable, and then cite the new `+` line
+- **Always check the change's blast on untouched code** — existing callers of a changed signature/contract, and PII/secret newly flowing into logs, responses, URLs or new stores
+- **Volume is a defect** — the report must cost less reading time than it saves; obey the [Output budget](#output-budget-the-review-must-cost-less-than-it-saves) (≤5 per subagent, ≤10 itemised, ≤5 rows on the first screen) and let the tail collapse into `其他低訊號`
+- **No spec ⇒ no intent claims** — without a PRD / design doc, never assert what the code "should" do; state the basis line and turn intent questions into questions, not findings
 - **Over-escalation is the main failure mode** — run [Severity deflation](#severity-deflation-dispatcher-side-mandatory) before rendering; category defaults are ceilings, not verdicts
 - **Don't auto-approve or auto-merge** — produce findings; merge belongs to humans
 - **Lean conservative** — low-confidence findings always demote to ❓ Question (Q)

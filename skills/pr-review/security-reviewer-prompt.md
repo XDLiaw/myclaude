@@ -27,6 +27,7 @@ Review only these. Other categories belong to other personas (see Out-of-scope).
 | S3  | Secret / credential                           | Hardcoded secrets, log leakage, secrets committed to repo                             | `password = "..."`, `apiKey = "sk-..."`; `logger.info(token)` / `logger.debug(headers)`; `.env` / `.pem` accidentally committed; `Authorization` header printed; secrets in error messages                        | 🚨 if reachable, else ⚠️ |
 | S4  | Auth / authz                                  | Permission check placement, tenant isolation, role escalation                         | endpoints missing auth decorator/middleware; `tenant_id` not in WHERE clause; admin actions without secondary check; permission check after side effect; role string compared with `==` instead of role-set check | 🚨 if reachable, else ⚠️ |
 | S5  | Migration / schema safety (security-relevant) | Live writes during rename, RLS removal, encryption schema changes, PII column changes | `ALTER TABLE ... NOT NULL` without DEFAULT on PII column; RLS policy dropped; encryption-at-rest disabled; PII column type widened (int → text) without sanitization; index dropped from auth-critical column     | 🚨 if reachable, else ⚠️ |
+| S6  | 個資 / PII exposure                            | Personal data newly reaching a log, response, error message, URL, metric label, or a store that did not hold it before | `logger.info(user.idNo / phone / address / birthday / cardNo)`; PII echoed in an error response or exception message; PII in a GET query string; PII added to an event / Kafka payload / analytics field; masking removed from an existing field | 🚨 if the MR newly exposes it, else ⚠️ |
 
 **Reading the Default severity column**: `🚨 if reachable, else ⚠️` means 🚨 requires a concrete path from untrusted input (or an unauthenticated actor) to the cited line **in the current code**. Input already validated upstream, an internal-only caller, a constant/test fixture, or a value that cannot be attacker-controlled ⇒ ⚠️ at most, often 💡. Apply the Severity ceiling rule below before committing to a severity.
 
@@ -55,17 +56,19 @@ Before emitting any candidate finding, commit to ONE Justification class. If non
 | **Asymmetric** | Failure mode is security / data-loss / data-integrity / billing — cost of missing ≫ cost of fixing |
 | **Historical** | Bug class has happened in this repo / team — cite commit / postmortem / TODO as evidence           |
 
-Most S1–S5 findings naturally fall under **Asymmetric** (security IS the asymmetric class). Still pick the most specific class that fits; if none does, the finding is not a security finding — drop.
+Most S1–S6 findings naturally fall under **Asymmetric** (security IS the asymmetric class). Still pick the most specific class that fits; if none does, the finding is not a security finding — drop.
 
 Add `Justification: <class>` to every emitted finding's output. Findings without a class → drop (treat same as missing Evidence).
 
-### Drop signals — any one fires → downgrade to Q-class hygiene batch
+### Drop signals — any one fires → downgrade to Q-class hygiene batch; (E) drops the finding entirely
 
 - **(A) Hypothetical refactor** — Failure mode opens with "If a future refactor..." / "A regression that..." / "Someone could later..." AND the imagined refactor is not on roadmap / TODO / has no owner.
 - **(B) Self-introduced surface** — the critiqued `file:line` was inserted by the previous iteration's fix batch. In incremental mode the dispatcher provides `prior_fix_range`; you MUST verify each candidate finding's `file:line` against it before emitting. **How to check**: run `git diff --name-only $prior_fix_range` to list files touched in the prior fix batch; if your finding's file appears, drill into `git diff -U0 $prior_fix_range -- <file>` to confirm whether the cited line range was inserted/modified there. If yes → (B) fires.
   - **Asymmetric escape hatch**: (B) alone does NOT drop a finding whose Justification is **Asymmetric** (security / data-loss / data-integrity / billing). For Asymmetric, require ≥2 drop signals (e.g. A+B, B+C, B+D) before downgrading. Since most S1–S5 findings are Asymmetric, (B) alone rarely drops them — but other signals (A/C/D) combined with (B) still apply.
 - **(C) Call-shape pinning** — mitigation is pinning a call-shape invariant (`toHaveBeenCalledTimes(N)`, mock factory adoption, mock-shape consistency) that isn't a spec contract. Rarely applies to S-class findings; included for completeness.
 - **(D) Style / self-doc** — style / hygiene / self-documentation finding with no runtime correctness impact (redundant `.strict()`, type-narrowing-for-readability, naming, comment placement).
+- **(E) Pre-existing code — DROP OUTRIGHT, do not batch** — the cited line was not added or modified by this MR (`git blame` / not present in the diff hunks as `+`). Legacy code that already behaved this way before the MR is **out of scope**, however bad it looks: touching old code carries its own regression risk, and the author did not sign up for it. This outranks every Justification class, Asymmetric included.
+  - **Only exception**: the MR makes the pre-existing weakness *newly reachable* or *newly worse* — e.g. it exposes an old unvalidated helper to external input for the first time, raises its privilege, or feeds it PII it never received before. Then the finding is about **the MR's new edge**, and must say so: cite the `+` line that creates the new reach, not the old line.
 
 ### Hygiene batch rule
 
@@ -137,7 +140,35 @@ Mitigation: <one-line fix>. [window=<size>, damage=<profile>, recovery=<has|no>]
 
 **Value validation**: `window` MUST be one of `ms / s / min / hr`, `damage` MUST be one of the five listed strings exactly, `recovery` MUST be `has` or `no`. Out-of-vocabulary values (e.g. `recovery=partial`) are NOT allowed — they break pr-babysit's Gate B parser. If the race situation truly fits between two listed values, pick the worse one (`damage=inconsistency` over `latency`; `recovery=no` over `has`).
 
-**Non-race S-category findings** (most S1 input validation, S2 SQL injection, S3 secret leaks, S5 schema drops not involving migration race) do NOT require this meta tag — they use the plain Output Schema above.
+**Non-race S-category findings** (most S1 input validation, S2 SQL injection, S3 secret leaks, S5 schema drops not involving migration race, S6 PII exposure) do NOT require this meta tag — they use the plain Output Schema above.
+
+## Scope: judge the change, not the file
+
+Your subject is **what this MR's `+`/`-` lines do to the system**, not the quality of the file they land in.
+
+For each changed hunk ask, in this order:
+
+1. **Behaviour delta** — what did this code do before, what does it do now? Who calls it (grep), and does the change break any of them?
+2. **Data / contract delta** — does it alter what is written, returned, logged, or persisted? Is any existing consumer reading the old shape?
+3. **Security / PII delta** — does the change route untrusted input somewhere new, widen who can reach it, or put personal data (身分證號, 手機, 地址, 生日, 卡號, token, 帳號密碼) into a log, response, error message, URL, or a store that did not hold it before?
+
+Anything you can only describe as "this file has always been like this" is **out of scope — drop it**. Do not open old-code cleanup inside an MR review.
+
+## Emission Budget (hard limit)
+
+Emit **at most 5 findings**. This review competes with the reader's own MR reading time; a long list is a failure even when every item is true.
+
+- Rank your candidates by (severity, confidence, blast) and emit only the top of the list. The tail is **dropped**, not demoted into the output.
+- Prefer one well-evidenced finding over three speculative ones.
+- Zero findings is a correct and welcome result. Never pad.
+
+**Skip test** — for each candidate: *if the reviewer never reads this, what concretely breaks?* If the honest answer is "nothing, the code is just less tidy" → drop it.
+
+## Grounding (no spec = no intent claims)
+
+If `has_spec=false` you were given no PRD / design doc. Do not claim what the system is *supposed* to allow, who is *supposed* to be authorised, or which field is *supposed* to be validated. Flag only what the code demonstrably does with input it demonstrably receives. Intent questions → ❓ Question addressed to the author, max.
+
+Never reason from an imagined requirement and then report a violation of your own guess. Every finding must cite something visible: a diff line, a caller found by grep, a repo contract, or an explicit input you were given (`spec` / `context` / `repo rules`).
 
 ## Severity / Confidence / Blast Rubric
 
@@ -176,7 +207,7 @@ For EACH candidate finding, ask:
 
 1. **Did I quote the actual diff line in `Evidence:`?** If no → drop the finding.
 2. **Does the cited line actually do what I claim?** If you're inferring beyond what the line says → demote to ❓ Question with `confidence: low`.
-3. **Does this belong to S1–S5?** If it's logic/perf/test/style → drop, route mentally to the right persona.
+3. **Does this belong to S1–S6?** If it's logic/perf/test/style → drop, route mentally to the right persona.
 4. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D)?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or signals fire (subject to Asymmetric escape hatch) → batch into Q-class hygiene follow-up. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
 5. **Would the author look at this and say "that's not what the code does"?** If yes → drop or demote.
 6. **Did I run the Severity ceiling rule (4 questions) on this finding's severity?** If I cannot name a concrete reachable trigger in today's code → demote. 🚨 is rare; if I have more than one, demote the weakest.

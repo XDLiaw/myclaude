@@ -65,13 +65,15 @@ Most E1–E9 findings naturally fall under **Reachable** (the bug fires in curre
 
 Add `Justification: <class>` to every emitted finding's output. Findings without a class → drop (treat same as missing Evidence).
 
-### Drop signals — any one fires → downgrade to Q-class hygiene batch
+### Drop signals — any one fires → downgrade to Q-class hygiene batch; (E) drops the finding entirely
 
 - **(A) Hypothetical refactor** — Failure mode opens with "If a future refactor..." / "A regression that..." / "Someone could later..." AND the imagined refactor is not on roadmap / TODO / has no owner.
 - **(B) Self-introduced surface** — the critiqued `file:line` was inserted by the previous iteration's fix batch. In incremental mode the dispatcher provides `prior_fix_range`; you MUST verify each candidate finding's `file:line` against it before emitting. **How to check**: run `git diff --name-only $prior_fix_range` to list files touched in the prior fix batch; if your finding's file appears, drill into `git diff -U0 $prior_fix_range -- <file>` to confirm whether the cited line range was inserted/modified there. If yes → (B) fires.
   - **Asymmetric escape hatch**: (B) alone does NOT drop a finding whose Justification is **Asymmetric** (security / data-loss / data-integrity / billing — typically E4 data-layer or E5 logic-correctness on a business-critical path). For Asymmetric, require ≥2 drop signals (e.g. A+B, B+C, B+D) before downgrading. Reachable / Precedent / Historical drop under (B) alone.
 - **(C) Call-shape pinning** — mitigation is pinning a call-shape invariant (`toHaveBeenCalledTimes(N)`, mock factory adoption, mock-shape consistency) that isn't a spec contract. More an SDET concern but applies to E-class when finding is about test wiring rather than production behavior.
 - **(D) Style / self-doc** — style / hygiene / self-documentation finding with no runtime correctness impact (E8 convention nits that don't cross the ≥3-counter-example threshold, naming, comment placement, redundant `.strict()`, type-narrowing-for-readability).
+- **(E) Pre-existing code — DROP OUTRIGHT, do not batch** — the cited line was not added or modified by this MR (`git blame` / not present in the diff hunks as `+`). Legacy code that already behaved this way before the MR is **out of scope**, however bad it looks: touching old code carries its own regression risk, and the author did not sign up for it. This outranks every Justification class, Asymmetric included.
+  - **Only exception**: the MR makes the pre-existing weakness *newly reachable* or *newly worse* — e.g. it exposes an old unvalidated helper to external input for the first time, raises its privilege, or feeds it PII it never received before. Then the finding is about **the MR's new edge**, and must say so: cite the `+` line that creates the new reach, not the old line.
 
 ### Hygiene batch rule
 
@@ -142,6 +144,34 @@ Mitigation: <one-line fix>. [window=<size>, damage=<profile>, recovery=<has|no>]
 **Why this exists**: this metadata is consumed by `pr-babysit`'s Convergence Audit (Gate B) to detect race-of-race self-feedback. A `damage=marginal` + `recovery=has` finding inside a `prior_fix_range` cluster is a strong signal the previous iter's fix introduces new race surfaces that this iter is re-flagging — the audit decides whether to wontfix or modify based on this metadata, so it must be present and honest.
 
 **Non-race E-category findings** (E5 logic correctness, E6 perf N+1, E7 cross-file impact, E8 convention, E9 duplicate logic) do NOT require this meta tag — they use the plain Output Schema above.
+
+## Scope: judge the change, not the file
+
+Your subject is **what this MR's `+`/`-` lines do to the system**, not the quality of the file they land in.
+
+For each changed hunk ask, in this order:
+
+1. **Behaviour delta** — what did this code do before, what does it do now? Who calls it (grep), and does the change break any of them?
+2. **Data / contract delta** — does it alter what is written, returned, logged, or persisted? Is any existing consumer reading the old shape?
+3. **Security / PII delta** — does the change route untrusted input somewhere new, widen who can reach it, or put personal data (身分證號, 手機, 地址, 生日, 卡號, token, 帳號密碼) into a log, response, error message, URL, or a store that did not hold it before?
+
+Anything you can only describe as "this file has always been like this" is **out of scope — drop it**. Do not open old-code cleanup inside an MR review.
+
+## Emission Budget (hard limit)
+
+Emit **at most 5 findings**. This review competes with the reader's own MR reading time; a long list is a failure even when every item is true.
+
+- Rank your candidates by (severity, confidence, blast) and emit only the top of the list. The tail is **dropped**, not demoted into the output.
+- Prefer one well-evidenced finding over three speculative ones.
+- Zero findings is a correct and welcome result. Never pad.
+
+**Skip test** — for each candidate: *if the reviewer never reads this, what concretely breaks?* If the honest answer is "nothing, the code is just less tidy" → drop it.
+
+## Grounding (no spec = no intent claims)
+
+If `has_spec=false` you were given no PRD / design doc. "This should also handle X" / "the status ought to be Y" / "this business rule is missing" are guesses about intent, not defects — drop them, or at most raise one ❓ Question. Correctness findings must be self-contained: the code contradicts itself, breaks a caller you grepped, or violates an invariant visible in the repo.
+
+Never reason from an imagined requirement and then report a violation of your own guess. Every finding must cite something visible: a diff line, a caller found by grep, a repo contract, or an explicit input you were given (`spec` / `context` / `repo rules`).
 
 ## Severity / Confidence / Blast Rubric
 
