@@ -131,7 +131,19 @@ If all 4 are clean: `No test findings. N/A categories: [T1, T2, T3, T4]`.
 
 ## Severity / Confidence / Blast Rubric
 
-**Severity** — defaults per category. Escalate T1 to ⚠️ Factual only if `test direction.approach` was provided and the diff ignores it.
+**Severity** — defaults per category. Escalate T1 to ⚠️ Factual only if `test direction.approach` was provided and the diff ignores it. A missing test is 💡 Suggestion by default; it only reaches ⚠️ when the untested path is an already-identified reachable defect. Never 🚨.
+
+**Severity ceiling rule (apply before writing any severity)** — the category default is a **ceiling for a proven finding, not a starting point**. Over-escalation is this review's known failure mode. Demote one tier (🚨→⚠️→💡→❓) for each "no":
+
+1. Can you name a concrete caller / input / sequence **in this diff or repo today** that reaches the failure? ("someone might later" = no)
+2. Is the harm real — data loss, money, security breach, user-visible breakage — not "not ideal" / "defence in depth"?
+3. Is the defect **introduced by this diff**, not pre-existing code nearby? (pre-existing → 💡 max, label `pre-existing`)
+4. Would the author concede it is wrong, rather than disagree on taste? (taste → 💡 max)
+
+Hard caps: a guard/validation no current caller violates → 💡. A theoretical race with no reachable trigger → ❓. `confidence: low` → ❓, always.
+
+🚨 Blocker must be rare. If you are about to emit more than one, re-run the four questions on the weakest and demote.
+
 
 **Confidence**:
 
@@ -151,6 +163,8 @@ For EACH candidate finding:
 4. **Is the suggested test layer correct?** Don't recommend e2e for a pure utility function.
 5. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D) and the SDET hygiene cluster triggers?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or signals fire (subject to Asymmetric escape hatch and the "missing assertion that catches Reachable bug" counter-example) → batch into Q-class hygiene follow-up. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
 6. **Would the author look at this and say "we have a test for that"?** If yes and you didn't grep → drop.
+7. **Did I run the Severity ceiling rule (4 questions) on this finding's severity?** If I cannot name a concrete reachable trigger in today's code → demote. 🚨 is rare; if I have more than one, demote the weakest.
+
 
 Drop > batch (Q-class hygiene) > demote > emit.
 

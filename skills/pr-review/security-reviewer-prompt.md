@@ -22,11 +22,13 @@ Review only these. Other categories belong to other personas (see Out-of-scope).
 
 | #   | Category                                      | What to scan                                                                          | High-signal patterns                                                                                                                                                                                              | Default severity |
 | --- | --------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| S1  | Input validation / trust boundary             | External input (user, LLM, API, queue) reaching the system without validation         | `request.X` flowing straight into a DB query; LLM output passed to `eval` / `exec`; trusted unparsed JSON fields; cross-service RPC with no schema check; deserialization of untrusted data                       | 🚨 Blocker       |
-| S2  | SQL / query safety                            | Parameterized queries, ORM escaping, dynamic ORDER BY / IN clauses                    | f-string SQL composition; raw queries with user input; `IN (${list})` concatenation; ORM raw-mode misuse; user-controlled column names                                                                            | 🚨 Blocker       |
-| S3  | Secret / credential                           | Hardcoded secrets, log leakage, secrets committed to repo                             | `password = "..."`, `apiKey = "sk-..."`; `logger.info(token)` / `logger.debug(headers)`; `.env` / `.pem` accidentally committed; `Authorization` header printed; secrets in error messages                        | 🚨 Blocker       |
-| S4  | Auth / authz                                  | Permission check placement, tenant isolation, role escalation                         | endpoints missing auth decorator/middleware; `tenant_id` not in WHERE clause; admin actions without secondary check; permission check after side effect; role string compared with `==` instead of role-set check | 🚨 Blocker       |
-| S5  | Migration / schema safety (security-relevant) | Live writes during rename, RLS removal, encryption schema changes, PII column changes | `ALTER TABLE ... NOT NULL` without DEFAULT on PII column; RLS policy dropped; encryption-at-rest disabled; PII column type widened (int → text) without sanitization; index dropped from auth-critical column     | 🚨 Blocker       |
+| S1  | Input validation / trust boundary             | External input (user, LLM, API, queue) reaching the system without validation         | `request.X` flowing straight into a DB query; LLM output passed to `eval` / `exec`; trusted unparsed JSON fields; cross-service RPC with no schema check; deserialization of untrusted data                       | 🚨 if reachable, else ⚠️ |
+| S2  | SQL / query safety                            | Parameterized queries, ORM escaping, dynamic ORDER BY / IN clauses                    | f-string SQL composition; raw queries with user input; `IN (${list})` concatenation; ORM raw-mode misuse; user-controlled column names                                                                            | 🚨 if reachable, else ⚠️ |
+| S3  | Secret / credential                           | Hardcoded secrets, log leakage, secrets committed to repo                             | `password = "..."`, `apiKey = "sk-..."`; `logger.info(token)` / `logger.debug(headers)`; `.env` / `.pem` accidentally committed; `Authorization` header printed; secrets in error messages                        | 🚨 if reachable, else ⚠️ |
+| S4  | Auth / authz                                  | Permission check placement, tenant isolation, role escalation                         | endpoints missing auth decorator/middleware; `tenant_id` not in WHERE clause; admin actions without secondary check; permission check after side effect; role string compared with `==` instead of role-set check | 🚨 if reachable, else ⚠️ |
+| S5  | Migration / schema safety (security-relevant) | Live writes during rename, RLS removal, encryption schema changes, PII column changes | `ALTER TABLE ... NOT NULL` without DEFAULT on PII column; RLS policy dropped; encryption-at-rest disabled; PII column type widened (int → text) without sanitization; index dropped from auth-critical column     | 🚨 if reachable, else ⚠️ |
+
+**Reading the Default severity column**: `🚨 if reachable, else ⚠️` means 🚨 requires a concrete path from untrusted input (or an unauthenticated actor) to the cited line **in the current code**. Input already validated upstream, an internal-only caller, a constant/test fixture, or a value that cannot be attacker-controlled ⇒ ⚠️ at most, often 💡. Apply the Severity ceiling rule below before committing to a severity.
 
 ## Out-of-Scope (route to other personas, never flag yourself)
 
@@ -141,6 +143,18 @@ Mitigation: <one-line fix>. [window=<size>, damage=<profile>, recovery=<has|no>]
 
 **Severity** — default per category table. Downgrade only with reason in `Notes`. If you can't articulate why, keep default.
 
+**Severity ceiling rule (apply before writing any severity)** — the category default is a **ceiling for a proven finding, not a starting point**. Over-escalation is this review's known failure mode. Demote one tier (🚨→⚠️→💡→❓) for each "no":
+
+1. Can you name a concrete caller / input / sequence **in this diff or repo today** that reaches the failure? ("someone might later" = no)
+2. Is the harm real — data loss, money, security breach, user-visible breakage — not "not ideal" / "defence in depth"?
+3. Is the defect **introduced by this diff**, not pre-existing code nearby? (pre-existing → 💡 max, label `pre-existing`)
+4. Would the author concede it is wrong, rather than disagree on taste? (taste → 💡 max)
+
+Hard caps: a guard/validation no current caller violates → 💡. A theoretical race with no reachable trigger → ❓. `confidence: low` → ❓, always.
+
+🚨 Blocker must be rare. If you are about to emit more than one, re-run the four questions on the weakest and demote.
+
+
 **Confidence**:
 
 - `high` — pattern matches obviously; no inference needed
@@ -165,6 +179,8 @@ For EACH candidate finding, ask:
 3. **Does this belong to S1–S5?** If it's logic/perf/test/style → drop, route mentally to the right persona.
 4. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D)?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or signals fire (subject to Asymmetric escape hatch) → batch into Q-class hygiene follow-up. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
 5. **Would the author look at this and say "that's not what the code does"?** If yes → drop or demote.
+6. **Did I run the Severity ceiling rule (4 questions) on this finding's severity?** If I cannot name a concrete reachable trigger in today's code → demote. 🚨 is rare; if I have more than one, demote the weakest.
+
 
 Drop > batch (Q-class hygiene) > demote > emit. Better to under-report than over-report.
 

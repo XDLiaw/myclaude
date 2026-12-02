@@ -17,8 +17,7 @@ Eric 有多個 review 相關工具（自訂 + 內建），名字都像「review 
 
 | Lane | 訊號 |
 |---|---|
-| **code（publish 子模式）** | 輸入含 PR/MR URL、`owner/repo#N`，或說「這個 MR / PR / 這條 merge request」 |
-| **code（local 子模式）** | 指向 git diff / commit / branch / 「我的改動」「這段 code」，但**沒有** MR 識別碼 |
+| **code** | 輸入含 PR/MR URL、`owner/repo#N`、git diff / commit / branch / 「我的改動」「這段 code」 |
 | **plan** | 指向開發計畫 / 設計文件 / 實作方案，或使用者剛產出一份計畫要人審 |
 | **prd** | 指向 PRD / Confluence 需求頁，或說「PRD / 需求文件 / 這份規格」（注意：是需求文件，不是程式碼 PR） |
 
@@ -34,7 +33,8 @@ Eric 有多個 review 相關工具（自訂 + 內建），名字都像「review 
 - **mode**（預設 `full`）：
   - `full` — 跑 4 個引擎（最全面，token 較高）。
   - `quick` — 只跑 2 個自訂引擎（pr-review + test-effectiveness），省 token。使用者說 `quick` / 「快速」/「簡單看一下」時用。
-- **子模式**：輸入有 MR/PR 識別碼 → `publish`；否則 → `local`。
+- **輸出一律本地報告，絕不發佈到 MR**：即使輸入是 MR URL，也只用它抓 diff（唯讀），結果寫成本地 HTML 報告。
+  - 只有使用者**明講**「發到 MR / 貼到 MR / post comment」時，才在 `pr-review` 帶 `publish: true`，且發佈前先一行說明要貼什麼、貼到哪。
 
 ### 引擎組合（全部 report-only，絕不改 code）
 
@@ -58,10 +58,9 @@ Eric 有多個 review 相關工具（自訂 + 內建），名字都像「review 
 
 `pr-review` 的 `mode: local` 本來就是設計給「被其他 skill 呼叫拿 JSON」用的，正好給前門使用。
 
-**publish 子模式（有 MR）——序列，因需在主線發佈：**
-1. 主線正常跑 `pr-review`（自帶 4 subagent 平行 + 發佈 sticky/inline 到 MR）。
-2. 在同一份 diff 上跑 `test-effectiveness-auditor`，full 再加 `code-review`(report-only) + `security-review`。
-3. **只有 `pr-review` 的發現會進 MR**；其餘引擎的發現不發佈、只在對話裡彙整給 Eric（它們沒有發佈管線）。
+**有 MR URL 時**：一樣用上面的平行作法，`pr-review` 仍帶 `mode: local` 拿 JSON，MR URL 只當 diff 來源（唯讀）。不發 sticky、不發 inline、不發 commit status。
+
+**使用者明確要求發佈時**（唯一例外）：序列跑，主線用 `pr-review` + `publish: true`，只有 `pr-review` 的發現會進 MR；其餘引擎的發現不發佈。
 
 任何引擎失敗都要在報告裡**明講**，不能靜默當作沒跑。
 
@@ -100,12 +99,13 @@ ALWAYS 用以下結構輸出到對話：
 （選配）想套用簡化建議 → 手動跑 `/simplify`（會直接改 code，故不自動跑）
 ```
 
-publish 模式在報告開頭附上 `pr-review` 發佈到 MR 的 sticky 連結。
+合併報告寫成本地 HTML 檔（house style、分層），對話只回檔案路徑 ＋ 三行摘要。只有在使用者要求發佈時，才在報告開頭附上 sticky 連結。
 
 ## 呼叫範例
 
-- `/review-router <MR-URL>` → code lane, publish, full
-- `/review-router quick` → code lane, local, quick（審目前未 commit 的改動）
+- `/review-router <MR-URL>` → code lane, full，**輸出本地報告，不碰 MR**
+- `/review-router <MR-URL> 並貼到 MR` → 同上，額外發佈 sticky/inline
+- `/review-router quick` → code lane, quick（審目前未 commit 的改動）
 - `/review-router 這份計畫 docs/plan.md` → plan lane → plan-review
 - `/review-router 這份 PRD <Confluence-URL>` → prd lane → prd-dev-readiness
 

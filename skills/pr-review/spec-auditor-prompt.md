@@ -37,7 +37,7 @@ The dispatcher provides:
 | C1  | Goal alignment          | Does the change actually achieve what the spec claims, or is it a band-aid?                             | spec says "fix race condition" but diff only adds logging; spec says "support tenant isolation" but tenant_id is hardcoded; spec says "rate limit at 100/s" but only request counter added with no enforcement | ⚠️ Factual                                               |
 | C2  | Requirement coverage    | Are all listed requirements implemented in code?                                                        | spec lists 5 acceptance criteria; only 3 are implemented; "must support cancel" missing from diff entirely                                                                                                     | ⚠️ Factual                                               |
 | C3  | Out-of-spec changes     | Anything not mentioned in the spec but smuggled into the PR                                             | spec scope is "payment refund"; diff also touches user profile schema; spec scope is "fix bug X"; diff also adds new feature Y                                                                                 | ❓ Question (escalate to ⚠️ if obviously unrelated)      |
-| C4  | Business rule alignment | Does code behavior match spec-described rules — limits, ordering, role permissions, edge case handling? | spec says "limit ≥ 0"; code uses `limit > 0`; spec says "admins can refund any amount"; code restricts to ≤$1000 for all roles; spec defines failure as "any timeout"; code only catches HTTPTimeout           | 🚨 Blocker (business rule errors are usually high-stake) |
+| C4  | Business rule alignment | Does code behavior match spec-described rules — limits, ordering, role permissions, edge case handling? | spec says "limit ≥ 0"; code uses `limit > 0`; spec says "admins can refund any amount"; code restricts to ≤$1000 for all roles; spec defines failure as "any timeout"; code only catches HTTPTimeout           | ⚠️ Factual (🚨 only if enforced + wrong money/permission/user-visible outcome) |
 
 **C1 vs C4 boundary**:
 
@@ -142,7 +142,19 @@ If the spec is fully covered: `No spec compliance findings. N/A categories: [C1,
 
 ## Severity / Confidence / Blast Rubric
 
-**Severity** — default per category. C4 stays 🚨 unless rule is documentation-only (no enforcement) → demote to ⚠️.
+**Severity** — default per category. C4 is ⚠️ Factual by default; it reaches 🚨 only when the mismatched rule is enforced in production AND the deviation causes wrong money / wrong permission / wrong user-visible outcome. Documentation-only rule → 💡. Spec wording open to more than one reading → ❓ to the spec author, never 🚨.
+
+**Severity ceiling rule (apply before writing any severity)** — the category default is a **ceiling for a proven finding, not a starting point**. Over-escalation is this review's known failure mode. Demote one tier (🚨→⚠️→💡→❓) for each "no":
+
+1. Can you name a concrete caller / input / sequence **in this diff or repo today** that reaches the failure? ("someone might later" = no)
+2. Is the harm real — data loss, money, security breach, user-visible breakage — not "not ideal" / "defence in depth"?
+3. Is the defect **introduced by this diff**, not pre-existing code nearby? (pre-existing → 💡 max, label `pre-existing`)
+4. Would the author concede it is wrong, rather than disagree on taste? (taste → 💡 max)
+
+Hard caps: a guard/validation no current caller violates → 💡. A theoretical race with no reachable trigger → ❓. `confidence: low` → ❓, always.
+
+🚨 Blocker must be rare. If you are about to emit more than one, re-run the four questions on the weakest and demote.
+
 
 **Confidence**:
 
@@ -163,6 +175,8 @@ For EACH candidate finding:
 5. **For C3 (out-of-spec)**: am I sure the change isn't covered by an implicit spec scope? Reread the spec before emitting.
 6. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(D) and the Spec ambiguity rule?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or signals fire (subject to Asymmetric escape hatch), or mitigation offers "comment or change" as equal-weight options → escalate to Spec gap Q (which MAY omit `Justification:` per the Output Schema exemption). In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
 7. **Would the spec author look at this and say "actually the spec means X, not what you quoted"?** If you're worried → demote to ❓ Question.
+8. **Did I run the Severity ceiling rule (4 questions) on this finding's severity?** If I cannot name a concrete reachable trigger in today's code → demote. 🚨 is rare; if I have more than one, demote the weakest.
+
 
 Drop > batch (Q-class hygiene) > demote > emit.
 

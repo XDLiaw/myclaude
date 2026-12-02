@@ -5,16 +5,30 @@ description: Use when reviewing a PR/MR diff for security, logic, performance, c
 
 # PR Review
 
-Review a PR/MR diff by dispatching independent role-based subagents in parallel, then publish findings as one sticky summary comment + per-finding inline comments. The main session never reviews — it ingests, dispatches, merges, emits, publishes.
+Review a PR/MR diff by dispatching independent role-based subagents in parallel, then write the merged findings to a **local HTML report**. The main session never reviews — it ingests, dispatches, merges, calibrates, renders.
+
+**Default output target is a local report file. The skill does NOT write to the PR/MR** — no sticky comment, no inline comments, no commit status — unless the caller explicitly opts in (see [Output Target](#output-target)).
 
 <HARD-GATE>
 You MUST dispatch independent subagents — NEVER review the diff yourself in the main session. The main session accumulates context bias from prior conversation. Only an isolated subagent can deliver an unbiased finding.
 
-Dispatch in PARALLEL using a single message with multiple Agent tool calls. If one subagent fails, proceed with the rest BUT surface the failure in the sticky comment header (never silent). If ALL fail, report failure — do NOT fall back to self-review.
+Dispatch in PARALLEL using a single message with multiple Agent tool calls. If one subagent fails, proceed with the rest BUT surface the failure in the report header (never silent). If ALL fail, report failure — do NOT fall back to self-review.
 
-Publishing happens in the main session (post-merge) — not in subagents.
+Rendering / publishing happens in the main session (post-merge) — not in subagents.
 
-`mode: local` does NOT relax this gate. Local mode changes the output target (JSON to stdout instead of the PR/MR sticky/inline), not the reviewer. The 4-subagent parallel dispatch is exactly the property that makes local mode worth invoking from a supervisor session — without it the caller could just self-review.
+Neither `mode: report` nor `mode: local` relaxes this gate. They change the output target (local HTML report / JSON to stdout instead of the PR/MR sticky/inline), not the reviewer. The 4-subagent parallel dispatch is exactly the property that makes local mode worth invoking from a supervisor session — without it the caller could just self-review.
+</HARD-GATE>
+
+## Output Target
+
+| Input                  | Behaviour                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| *(nothing — default)*  | `mode: report` — render a local HTML report file, print its path. **Zero remote writes.**              |
+| `mode: local`          | emit findings JSON to stdout (machine-consumed by a caller skill). No file, no remote writes.           |
+| `publish: true`        | **Only when the user explicitly asks to post on the PR/MR.** Then, and only then, run [Publishing](#publishing). |
+
+<HARD-GATE>
+NEVER call `gh pr comment` / `gh api .../reviews` / `gh api .../statuses` / `glab api .../notes` / `glab api .../discussions` / `glab api .../statuses` unless the invocation carried `publish: true`. A review that lands on the MR blocks the author's pipeline and shows up for every reviewer — that is an outward-facing side effect and needs explicit consent each time. Absence of instruction means **report file only**. Read-only calls (fetch diff, fetch MR description) are always fine.
 </HARD-GATE>
 
 ## Rationalization Prevention
@@ -101,7 +115,11 @@ digraph pr_review {
     "spec-auditor" -> "Collect + Dedup";
     "Skip spec-auditor" -> "Collect + Dedup";
     "Collect + Dedup" -> "Apply severity merge rule";
-    "Apply severity merge rule" -> "Build sticky + inline";
+    "Apply severity merge rule" -> "Render HTML report" [label="mode=report (default)"];
+    "Render HTML report" [shape=box, style=bold];
+    "Render HTML report" -> "Done";
+    "Build sticky + inline" [label="Build sticky + inline (publish:true only)"];
+    "Apply severity merge rule" -> "Build sticky + inline" [label="publish=true"];
     "Build sticky + inline" -> "dry-run?";
     "dry-run?" -> "Print to console" [label="yes"];
     "dry-run?" -> "Publish to PR" [label="no"];
@@ -122,7 +140,13 @@ digraph pr_review {
 
 ### Optional
 
-**`mode`** — `auto` (default) / `full` / `incremental` / `local`. See [Mode Detection](#mode-detection) and [Local Mode](#local-mode).
+**`mode`** — `report` (**default**) / `auto` / `full` / `incremental` / `local`. See [Report Mode](#report-mode-default), [Mode Detection](#mode-detection) and [Local Mode](#local-mode).
+
+`report` reviews the same diff as `auto` (full vs incremental scope resolved the same way) but renders a local HTML file instead of touching the PR/MR.
+
+**`publish`** — `true` / `false` (**default `false`**). `true` only when the user explicitly asked to post the review on the PR/MR. See [Output Target](#output-target).
+
+**`out`** — report file path for `mode: report`. Default: the session scratchpad dir, `pr-review-<project>-<iid>-<YYYYMMDD-HHmm>.html`.
 
 **`dry-run`** — `true` / `false` (default `false`). When true, builds sticky + inline payloads and prints to console; no remote API writes (GitHub/GitLab).
 
@@ -228,7 +252,7 @@ GitLab specifics that bite (verified against a live MR):
 
 Resolve before dispatch. The mode controls diff scope and output sections.
 
-`mode: local` short-circuits this whole section — no sticky lookup, no SHA reachability check, no noop case. Diff scope comes from the `base` (and optional `last_sha`) inputs; see [Local Mode](#local-mode).
+`mode: report` (the default) also short-circuits the sticky lookup: scope is `base...HEAD`, or `last_sha..HEAD` when `last_sha` was passed. `mode: local` short-circuits this whole section — no sticky lookup, no SHA reachability check, no noop case. Diff scope comes from the `base` (and optional `last_sha`) inputs; see [Local Mode](#local-mode).
 
 ```dot
 digraph mode {
@@ -409,6 +433,47 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
 - last_sha derivation from sticky body (caller passes it)
 - Noop case (caller decides whether to re-invoke; if `last_sha == HEAD` and caller still invokes, return `findings: []` + a `status: "noop"`)
 
+## Report Mode (default)
+
+Default target for a human reviewer (Eric reads the file; nothing lands on the MR).
+
+### Inputs
+
+- `pr` — still used, but **read-only**: fetch MR metadata + diff, nothing else
+- `base` — optional override of diff scope; default = MR target branch (`git diff <target>...HEAD`)
+- `last_sha` — optional; when given, review is incremental over `<last_sha>..HEAD` and the report gets a `🔄 Last iteration changes` section
+- `spec`, `test direction`, `context`, `repo rules` — same semantics as default mode
+
+### Behaviour
+
+- Same HARD-GATE: 4 parallel subagents, main session never reviews
+- Same Finding Inclusion Threshold, Severity Merge Rule, Severity Deflation, dedup
+- **No** sticky discovery, **no** inline comments, **no** commit status, **no** `gh`/`glab` write calls
+- There is no "BLOCKED" semantics against the pipeline — the status heading is a reader signal only. Keep the wording, drop any claim that merge is blocked.
+
+### Output
+
+Write ONE self-contained HTML file (follow the house style in the user's global CLAUDE.md — light theme, `#f7f9fb` page / white `.wrap`, blue `#2563eb` accent, bordered tables, light `pre`, no dark theme, no gradients), then print only the path + a 3-line summary to console.
+
+Report layering (mirrors the global report rules — first screen ≤ ~400 words):
+
+1. **Layer 1 (always visible)**
+   - One-line verdict + status heading
+   - Counts: `P0 / P1 / P2 / Q`
+   - `要行動` findings only — one row per finding: `id | severity | file:line | one-line title`. Table columns ≤ 5, each cell ≤ 1 line.
+   - Subagent failures, if any
+2. **Layer 2 (`<details>`, collapsed)** — per-finding detail sections (`F<n>` anchors): evidence, failure mode, mitigation, blast/confidence/justification, raw diff lines; spec gap questions; `Checked & clean`; `僅供參考` (P2/Q) findings.
+
+Each finding is tagged `要行動` or `僅供參考`. Only `要行動` appears in Layer 1.
+
+Every finding's detail block carries a copyable `file:line` anchor so the reader can jump in the IDE. Do not paste long diffs into Layer 1.
+
+Report files are throwaway. Default location is the session scratchpad dir. If `out` points inside a repo, remind the caller to gitignore that folder.
+
+### What report mode drops
+
+Everything under [Publishing](#publishing): sticky build/lookup/update, inline comment payloads, commit status, stale-sticky self-heal.
+
 ## Capability Flags
 
 Compute before dispatch:
@@ -584,7 +649,7 @@ After subagent findings are merged, deduped, and severity-calibrated, produce th
 
 Status tier (drives sticky heading and commit status, NOT any actual approve/request-changes review event):
 
-| Condition                                    | Sticky heading                         | Commit status |
+| Condition                                    | Status heading                         | Commit status (publish:true only) |
 | -------------------------------------------- | -------------------------------------- | ------------- |
 | Any subagent failed                          | `⚠️ pr-review: PARTIAL`                | `failure`     |
 | Any unaccepted P0                            | `🔴 pr-review: BLOCKED`                | `failure`     |
@@ -592,6 +657,8 @@ Status tier (drives sticky heading and commit status, NOT any actual approve/req
 | Only unaccepted P2 / Q                       | `🟡 pr-review: PASSED WITH NOTES`      | `success`     |
 | Zero unaccepted findings                     | `✅ pr-review: PASSED`                 | `success`     |
 | Zero unaccepted findings + accepted exception | `🟡 pr-review: PASSED WITH NOTES`      | `success`     |
+
+In report mode the heading is a **reader signal only** — nothing is blocked, no pipeline is affected, no one else sees it. Do not write "blocks merge" / "must fix before merge" prose in a report-mode file; write what breaks and let the reader decide.
 
 Accepted exceptions (`follow-up`, `wontfix`, `by-design`) do not count as open blockers after they are explicitly recorded in the sticky. The sticky status MUST be recalculated after every incremental review from current unaccepted findings plus accepted exceptions; never leave `BLOCKED` / `REVIEW BEFORE MERGE` visible after all P0/P1 findings have been accepted or verified likely fixed.
 
@@ -606,6 +673,32 @@ Final P0 is reserved for findings that are all three:
 3. **Must be handled in this PR** — not already an accepted out-of-scope item, follow-up, or design trade-off.
 
 `Cross-service` or `Data layer` blast may escalate severity only when the three P0 conditions hold. Otherwise prefer P1 for factual defects, P2 for optional hardening, or Q for spec/design decisions. Downgrades caused by accepted scope or design context must be visible in `Accepted exceptions` or `Severity adjustments`.
+
+### Severity deflation (dispatcher-side, mandatory)
+
+Subagent severities are **candidate ceilings, not verdicts**. Over-escalation is the known failure mode of this skill: a category default table makes every S-class look like a Blocker, and a reader who sees three false P0s stops reading the real one. Apply this pass after the Severity Merge Rule and before rendering.
+
+For EACH finding, in order — any "no" demotes one tier (P0→P1→P2→Q):
+
+1. **Can you name a concrete caller / input / sequence that exists in this repo today and produces the failure?** Hypothetical "if someone later calls this with X" is not concrete.
+2. **Is the harm real harm** — data loss, money, security breach, user-visible breakage — rather than "not ideal", "could be cleaner", "missing defence in depth"?
+3. **Is the failure in the diff**, not pre-existing code the diff merely sits next to? Pre-existing issues max out at 💡 P2 and must be labelled `pre-existing`.
+4. **Would the author agree it is wrong**, as opposed to disagreeing about taste or preferred style? If it is taste → 💡 P2 at most.
+
+Hard caps, no exceptions:
+
+- "Add validation / null check / defensive guard" where **no current caller violates the invariant** → 💡 P2.
+- Missing test, naming, structure, duplication, logging, comment, convention → 💡 P2 at most (SDET T-class included), unless the gap hides an already-emitted P0/P1 defect.
+- Theoretical race / timing window with no observed-or-reachable trigger → ❓ Q.
+- `confidence: low` → ❓ Q (already step 2 of the merge rule; restated because it is the most-skipped step).
+- Spec/design disagreement → ❓ Q addressed to the spec author, never P0.
+
+Quantity caps (a signal the pass was not applied; if exceeded, re-run the four questions on the weakest ones and demote):
+
+- P0 is **rare** — a typical MR has zero. More than 2 P0 in one review ⇒ re-check.
+- P0 + P1 together > 6 ⇒ re-check; keep the strongest, demote the rest.
+
+Every demotion this pass makes is recorded in `Severity adjustments` with its reason. Deflation is visible, never silent.
 
 ### Summary line (top of sticky)
 
@@ -865,7 +958,9 @@ Q findings do **not** become inline comments — they're often cross-file concep
 
 ## Publishing
 
-Runs after the findings merge/dedup step. Skipped entirely when `dry-run: true` (print sticky + inline payloads to console instead) **or** when `mode: local` (emit findings JSON to stdout — see [Local Mode](#local-mode)).
+**Opt-in only. Runs ONLY when the invocation carried `publish: true`.** Default (`mode: report`) skips this whole section and renders a local HTML file instead — see [Output Target](#output-target) and [Report Mode](#report-mode-default). Also skipped when `dry-run: true` (print sticky + inline payloads to console instead) or when `mode: local` (emit findings JSON to stdout).
+
+Before the first write call, state in one line what will be posted and where (`sticky + N inline + commit status on <project>!<iid>`). Posting on someone's MR is outward-facing and irreversible-ish; `publish: true` authorizes this invocation only, not the next one.
 
 ```dot
 digraph publish {
@@ -1028,6 +1123,9 @@ Cross-prompt sync is maintained via `<!-- keep-in-sync: ... -->` HTML comments a
 
 ## Notes
 
+- **Local report by default** — no sticky, no inline comment, no commit status unless `publish: true` was explicitly passed. Never "helpfully" post to the MR
+- **Nothing is blocked** — report mode has no pipeline effect; `P0` means "look at this first", not "merge is blocked"
+- **Over-escalation is the main failure mode** — run [Severity deflation](#severity-deflation-dispatcher-side-mandatory) before rendering; category defaults are ceilings, not verdicts
 - **Don't auto-approve or auto-merge** — produce findings; merge belongs to humans
 - **Lean conservative** — low-confidence findings always demote to ❓ Question (Q)
 - **Spec gaps don't block review** — mark Q for spec author, proceed with code findings
@@ -1043,3 +1141,4 @@ Cross-prompt sync is maintained via `<!-- keep-in-sync: ... -->` HTML comments a
 - **Force-push aware** — when last_sha is unreachable, fall back to full + announce in sticky
 - **Output language is adaptive** — PR-published prose follows the PR description's language; markers / titles / field labels / keywords / terms stay English. See [Output Language](#output-language)
 - **Local mode is JSON-only** — no markdown, no sticky, no inline; caller (e.g. a supervisor session) consumes findings JSON and drives its own follow-up loop
+- **Report mode is HTML-only** — one self-contained file in the house style, layered (`要行動` on the first screen, detail behind `<details>`); console gets the path plus a 3-line summary, not the findings
