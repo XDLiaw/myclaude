@@ -42,7 +42,7 @@ mcp__atlassian__createConfluencePage({
   cloudId: "f26ec960-9a0e-4396-966b-f9f61581d599",
   spaceId: "23003199",
   parentId: "{release_note_page_id}",  // 剛建立的 Release Note 頁面 ID
-  title: "{依專案標題格式} 上版計畫",
+  title: "{依專案標題格式} Release Plan",  // 尾綴固定英文 Release Plan，不要用「上版計畫」
   body: "{release_plan_content}",
   contentFormat: "markdown"
 })

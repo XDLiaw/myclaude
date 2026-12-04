@@ -56,9 +56,29 @@ allowed-tools:
 
 ```
 [專案 release note 父頁面]
-  └── [專案名稱] vX.Y.Z {功能} Release Note (本次 Release Note)
-        └── [專案名稱] vX.Y.Z {功能} 上版計畫 (子頁面，視情況產生)
+  └── [服務代號][vX.Y.Z] {功能} Release Note (本次 Release Note)
+        └── [服務代號][vX.Y.Z] {功能} Release Plan (子頁面，視情況產生)
 ```
+
+## 標題格式共通規則
+
+三個服務（NC 捐款／TT 叫車／IPJ 保險）一律適用，細節差異見各專案規則檔。
+
+```
+[服務代號][v{X.Y.Z}] {上版主題} Release Note
+[服務代號][v{X.Y.Z}] {上版主題} Release Plan
+```
+
+- **規則 1　版本號獨立成框**：服務自身版本號寫成 `[v{X.Y.Z}]`，不要和主題文字連在一起。
+  連在一起會被誤讀成第三方元件的版本（例：`[NC] v3.17.0 Spring Boot 升版` → 以為是 Spring Boot 3.17.0）。
+  兩版合併上版寫 `[v3.3.0 & v3.4.0]`。
+  **例外：IPJ 不編版本號**，維持 `[IPJ] {功能} Release Note`。
+- **規則 2　主題裡的第三方版本號要寫全**：提到 Spring Boot、Java／JDK、base image 等元件時，
+  寫出完整版本號（`Spring Boot 2.7.18 升級`），或改寫成不含版本語意的說法（`JDK base image 升級`）。
+  不要只寫「升版」，也不要掰一個沒查證過的版本號 —— 先從 MR 的 `pom.xml`／`Jenkinsfile` 查證。
+- **規則 3　尾綴只用兩種英文**：`Release Note`（主頁）／`Release Plan`（上版計畫子頁）。
+  不要用「上版計畫」「上版計畫 & 順序」「上板計畫」「release plan」等中文或大小寫變體。
+- **上版計畫子頁要帶主題**，不要只寫 `[NC][v3.10.0] Release Plan`，沿用母頁主題。
 
 ## 使用時機
 
@@ -79,7 +99,7 @@ allowed-tools:
 - **沒有** → **不要硬套其他專案的規則**。先詢問使用者是否要建立一份該專案的規則文件：
   - 使用者**同意** → 蒐集必要欄位後建立 `projects/{專案}.md`，並登錄到「專案特定規則索引」表。必要欄位：
     - Confluence 發布位置：Space ID、release note 父頁面 ID（+ URL）
-    - 標題格式（如 `[XX] v{X.Y.Z} {功能} Release Note`）
+    - 標題格式（如 `[XX][v{X.Y.Z}] {功能} Release Note`，詳見下方「標題格式共通規則」）
     - 版本號規則（一般上版 / hotfix 如何遞增）
     - 上版計畫產生傾向、設定檔變更列入規則（哪些環境列入）
   - 使用者**不建立** → 至少請使用者當次口頭提供 **Confluence 父頁 ID** 與 **標題格式**，以便本次流程繼續。
